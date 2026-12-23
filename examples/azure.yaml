@@ -1,0 +1,27 @@
+# Files in Azure Blob Storage.
+#
+#   STORELET_SIGNING_KEYS                  32 characters or more
+#   STORELET_BACKENDS__MAIN__ACCOUNT_KEY   one of the storage account's two keys.
+#                                          On a machine with a managed identity,
+#                                          leave it out.
+listen: ':8080'
+public_url: https://media.example.com
+
+backends:
+  main:
+    kind: azure
+    account: examplemedia
+    container: media
+
+buckets:
+  avatars:
+    backend: main
+    visibility: public
+    max_bytes: 5MiB
+    allowed_types: [image/png, image/jpeg, image/webp]
+
+clients:
+  - name: web
+    key_hashes: ['sha256:0000000000000000000000000000000000000000000000000000000000000000']
+    allow:
+      - { bucket: avatars, actions: [write, delete] }

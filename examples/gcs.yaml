@@ -1,0 +1,28 @@
+# Files in Google Cloud Storage.
+#
+#   STORELET_SIGNING_KEYS                   32 characters or more
+#   STORELET_BACKENDS__MAIN__CREDENTIALS    a service account's key, the whole
+#                                           JSON file. Or set credentials_file
+#                                           below to where that file is. On
+#                                           Google's own machines, neither.
+listen: ':8080'
+public_url: https://media.example.com
+
+backends:
+  main:
+    kind: gcs
+    bucket: example-media
+    # credentials_file: /run/secrets/google.json
+
+buckets:
+  avatars:
+    backend: main
+    visibility: public
+    max_bytes: 5MiB
+    allowed_types: [image/png, image/jpeg, image/webp]
+
+clients:
+  - name: web
+    key_hashes: ['sha256:0000000000000000000000000000000000000000000000000000000000000000']
+    allow:
+      - { bucket: avatars, actions: [write, delete] }

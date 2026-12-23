@@ -1,0 +1,439 @@
+openapi: 3.0.3
+info:
+  title: Storelet
+  version: '1'
+  license: { name: MIT, url: https://opensource.org/license/mit }
+  description: |
+    One address for the files of every app, whichever provider holds them.
+
+    **Names.** A bucket is lower-case letters, digits and hyphens. A key is one or more segments
+    separated by `/`. Each segment starts with a letter or digit and goes on with letters, digits,
+    `_`, `.` and `-`. A key therefore never needs escaping in a URL. A name that breaks the rules is
+    refused, never corrected.
+
+    **Errors** are `application/problem+json`. Read `code`: codes are never renamed. `detail` is for
+    people and may change.
+
+    **Unknown fields** in a request are refused. New fields may appear in a response at any time.
+servers:
+  - url: /
+security:
+  - apiKey: []
+tags:
+  - { name: files, description: 'Sending files through storelet' }
+  - { name: signed uploads, description: 'Sending files straight to the provider' }
+  - { name: links, description: 'Handing a file to somebody without a key' }
+  - { name: service }
+paths:
+  /v1/buckets/{bucket}/objects:
+    parameters: [{ $ref: '#/components/parameters/Bucket' }]
+    get:
+      tags: [files]
+      operationId: listObjects
+      summary: List a bucket
+      description: |
+        Needs `list` on the prefix. A page can hold fewer files than `limit` and still not be the
+        last: go on until there is no `next_cursor`. The order is the provider's.
+      parameters:
+        - { name: prefix, in: query, schema: { type: string }, description: 'Only keys that start with this', example: u/42/ }
+        - { name: cursor, in: query, schema: { type: string }, description: 'The last page''s `next_cursor`, with the same prefix' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+      responses:
+        '200':
+          description: One page
+          headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ObjectList' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/buckets/{bucket}/objects/{key}:
+    parameters:
+      - { $ref: '#/components/parameters/Bucket' }
+      - { $ref: '#/components/parameters/Key' }
+    put:
+      tags: [files]
+      operationId: putObject
+      summary: Store a file
+      description: |
+        The body is the file. Its first bytes decide its type, and a `Content-Type` that is not true
+        of them is refused. Leave the header out, or send `application/octet-stream`, to have the type
+        worked out. A request with `If-Match`, or any other condition that storelet does not know, is
+        refused. Needs `write`.
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema: { type: string, enum: ['*'] }
+          description: Send `*` to store the file only if there is none under this key yet.
+      requestBody:
+        required: true
+        content: { '*/*': { schema: { type: string, format: binary } } }
+      responses:
+        '200':
+          description: Stored
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            ETag: { $ref: '#/components/headers/ETag' }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Object' } } }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [files]
+      operationId: getObject
+      summary: Fetch a file
+      description: |
+        A bucket either streams its files or redirects to a short-lived link at the provider, so follow
+        redirects. A public bucket needs no key. Otherwise this needs `read`.
+
+        A type that a browser could run script from, such as HTML or SVG, is always streamed, and as a
+        download.
+      security: [{ apiKey: [] }, {}]
+      parameters:
+        - { $ref: '#/components/parameters/Range' }
+        - { $ref: '#/components/parameters/IfRange' }
+        - { $ref: '#/components/parameters/IfNoneMatch' }
+      responses:
+        '200': { $ref: '#/components/responses/File' }
+        '206': { $ref: '#/components/responses/PartOfAFile' }
+        '302': { $ref: '#/components/responses/AtTheProvider' }
+        '304': { $ref: '#/components/responses/NotModified' }
+        default: { $ref: '#/components/responses/Problem' }
+    head:
+      tags: [files]
+      operationId: headObject
+      summary: Describe a file
+      description: The headers of a GET without the file. Never a redirect. Needs `read`, except in a public bucket.
+      security: [{ apiKey: [] }, {}]
+      responses:
+        '200': { $ref: '#/components/responses/Described' }
+        default: { description: 'As for GET, without the body', headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } } }
+    delete:
+      tags: [files]
+      operationId: deleteObject
+      summary: Delete a file
+      description: |
+        Deleting a file that is not there succeeds, so a request can be repeated. A request with
+        `If-Match` or any other condition is refused, because storelet could not keep to it. Needs
+        `delete`.
+      responses:
+        '204': { $ref: '#/components/responses/Done' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/buckets/{bucket}/uploads:
+    parameters: [{ $ref: '#/components/parameters/Bucket' }]
+    post:
+      tags: [signed uploads]
+      operationId: startUpload
+      summary: Start a signed upload
+      description: |
+        Answers with one HTTP request that whoever you give it to can make, with no key, and a ticket
+        for you to keep. The file waits out of sight until you complete the upload. Needs `write`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/StartUpload' } } }
+      responses:
+        '201':
+          description: Signed
+          headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/StartedUpload' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/uploads/complete:
+    post:
+      tags: [signed uploads]
+      operationId: completeUpload
+      summary: Complete a signed upload
+      description: |
+        Checks the size and the real type of what arrived, then puts it under its key. A file that
+        breaks the bucket's rules is deleted. Completing twice gives the same answer. The ticket works
+        only with a key of the client that started the upload.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CompleteUpload' } } }
+      responses:
+        '200':
+          description: In place
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            ETag: { $ref: '#/components/headers/ETag' }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Object' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/buckets/{bucket}/links:
+    parameters: [{ $ref: '#/components/parameters/Bucket' }]
+    post:
+      tags: [links]
+      operationId: createLink
+      summary: Make a link to a file
+      description: |
+        The link is an address on storelet, so it survives a change of provider. It stops working when
+        it expires, or when the client that made it loses the right to read the file. In a public
+        bucket the answer is the file's own address, which does not expire. Needs `read`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateLink' } } }
+      responses:
+        '201':
+          description: The link
+          headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Link' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/transfers/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [links]
+      operationId: followLink
+      summary: Follow a link
+      description: Answers as a GET of the file would.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/Range' }
+        - { $ref: '#/components/parameters/IfRange' }
+        - { $ref: '#/components/parameters/IfNoneMatch' }
+      responses:
+        '200': { $ref: '#/components/responses/File' }
+        '206': { $ref: '#/components/responses/PartOfAFile' }
+        '302': { $ref: '#/components/responses/AtTheProvider' }
+        '304': { $ref: '#/components/responses/NotModified' }
+        default: { $ref: '#/components/responses/Problem' }
+    head:
+      tags: [links]
+      operationId: describeLink
+      summary: Describe a link's file
+      description: The headers of a GET without the file. Never a redirect.
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Described' }
+        default: { description: 'As for GET, without the body', headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } } }
+    put:
+      tags: [signed uploads]
+      operationId: receiveTransfer
+      summary: Send the file of a signed upload
+      description: |
+        Where a signed request points when the bucket is on local disk. You never build this request
+        yourself: make the one that starting the upload gave you.
+      security: []
+      requestBody:
+        required: true
+        content: { '*/*': { schema: { type: string, format: binary } } }
+      responses:
+        '204': { $ref: '#/components/responses/Done' }
+        default: { $ref: '#/components/responses/Problem' }
+  /healthz:
+    get:
+      tags: [service]
+      operationId: healthz
+      summary: Is the process alive?
+      security: []
+      responses: { '200': { $ref: '#/components/responses/Status' } }
+  /readyz:
+    get:
+      tags: [service]
+      operationId: readyz
+      summary: Should it be sent requests?
+      description: |
+        503 while it shuts down. It does not ask the providers: one of them being down is no reason to
+        stop serving the buckets on the others.
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        '503': { $ref: '#/components/responses/Status' }
+  /v1/openapi.yaml:
+    get:
+      tags: [service]
+      operationId: openapi
+      summary: This document
+      security: []
+      responses:
+        '200':
+          description: This document
+          content: { application/yaml: { schema: { type: string } } }
+components:
+  securitySchemes:
+    apiKey: { type: http, scheme: bearer, description: 'An API key, `stl_…`' }
+  parameters:
+    Bucket: { name: bucket, in: path, required: true, schema: { type: string }, example: receipts }
+    Key: { name: key, in: path, required: true, schema: { type: string }, description: 'The rest of the path. It may contain `/`.', example: u/42/may.pdf }
+    Range: { name: Range, in: header, schema: { type: string }, description: 'One range, such as `bytes=0-1023`' }
+    IfRange: { name: If-Range, in: header, schema: { type: string }, description: 'Use the range only if the file still has this ETag' }
+    IfNoneMatch: { name: If-None-Match, in: header, schema: { type: string }, description: 'Answer 304 if the file still has one of these ETags' }
+  headers:
+    RequestId: { required: true, schema: { type: string }, description: 'Quote this when something goes wrong. Send your own and it is used instead.' }
+    ETag: { required: true, schema: { type: string }, description: 'This version of the file. Opaque.' }
+    LastModified: { required: true, schema: { type: string } }
+    CacheControl: { required: true, schema: { type: string } }
+    ContentLength: { required: true, schema: { type: integer } }
+    AcceptRanges: { required: true, schema: { type: string, enum: [bytes] } }
+    ContentEncoding:
+      required: false
+      schema: { type: string }
+      description: |
+        How to read a file that something other than storelet stored compressed, such as `gzip`. It is sent as it is
+        stored, whatever `Accept-Encoding` says. The length and the parts are those of the compressed file.
+    NoSniff: { required: true, schema: { type: string, enum: [nosniff] } }
+  responses:
+    File:
+      description: The file
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        ETag: { $ref: '#/components/headers/ETag' }
+        Last-Modified: { $ref: '#/components/headers/LastModified' }
+        Cache-Control: { $ref: '#/components/headers/CacheControl' }
+        Content-Length: { $ref: '#/components/headers/ContentLength' }
+        Content-Encoding: { $ref: '#/components/headers/ContentEncoding' }
+        Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+        X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+      content: { '*/*': { schema: { type: string, format: binary } } }
+    PartOfAFile:
+      description: The part asked for
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        ETag: { $ref: '#/components/headers/ETag' }
+        Last-Modified: { $ref: '#/components/headers/LastModified' }
+        Cache-Control: { $ref: '#/components/headers/CacheControl' }
+        Content-Length: { $ref: '#/components/headers/ContentLength' }
+        Content-Encoding: { $ref: '#/components/headers/ContentEncoding' }
+        Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+        X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+        Content-Range: { required: true, schema: { type: string } }
+      content: { '*/*': { schema: { type: string, format: binary } } }
+    Described:
+      description: The file's headers
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        ETag: { $ref: '#/components/headers/ETag' }
+        Last-Modified: { $ref: '#/components/headers/LastModified' }
+        Cache-Control: { $ref: '#/components/headers/CacheControl' }
+        Content-Length: { $ref: '#/components/headers/ContentLength' }
+        Content-Encoding: { $ref: '#/components/headers/ContentEncoding' }
+        Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+        X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+    AtTheProvider:
+      description: The file is at `Location`, for a few minutes
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Location: { required: true, schema: { type: string } }
+        Cache-Control: { required: true, schema: { type: string, enum: [no-store] } }
+    NotModified:
+      description: You have this version
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        ETag: { $ref: '#/components/headers/ETag' }
+        Cache-Control: { $ref: '#/components/headers/CacheControl' }
+    Done:
+      description: Done
+      headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } }
+    Status:
+      description: The state of the process
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [status]
+            properties: { status: { type: string, enum: [ok, shutting down] } }
+    Problem:
+      description: |
+        | Status | `code` |
+        |---|---|
+        | 400 | `invalid_request` `invalid_key` `invalid_prefix` `invalid_media_type` `invalid_expiry` `invalid_limit` `invalid_cursor` `invalid_ticket` `empty_file` `incomplete_body` `size_mismatch` |
+        | 401 | `unauthenticated` |
+        | 403 | `forbidden` |
+        | 404 | `not_found` `bucket_not_found` `invalid_link` `no_such_route` |
+        | 405 | `method_not_allowed` |
+        | 409 | `upload_missing` `changed` |
+        | 410 | `ticket_expired` `link_expired` |
+        | 412 | `already_exists` |
+        | 413 | `too_large` |
+        | 415 | `type_mismatch` `type_not_allowed` |
+        | 416 | `range_not_satisfiable` |
+        | 500 | `internal` |
+        | 503 | `backend_unavailable` |
+        | 504 | `timeout` |
+
+        A bucket you have no part in answers exactly as one that does not exist.
+      headers: { X-Request-Id: { $ref: '#/components/headers/RequestId' } }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  schemas:
+    Object:
+      type: object
+      additionalProperties: false
+      required: [bucket, key, size, content_type, etag, modified_at]
+      properties:
+        bucket: { type: string }
+        key: { type: string }
+        size: { type: integer, format: int64, description: 'In bytes' }
+        content_type: { type: string, example: image/png }
+        etag: { type: string, description: 'This version of the file, without quotes. Compare it, do not read it.' }
+        modified_at: { type: string, format: date-time }
+    ObjectList:
+      type: object
+      additionalProperties: false
+      required: [objects]
+      properties:
+        objects:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, size, etag, modified_at]
+            properties:
+              key: { type: string }
+              size: { type: integer, format: int64 }
+              etag: { type: string }
+              modified_at: { type: string, format: date-time }
+        next_cursor: { type: string, description: 'Absent on the last page' }
+    StartUpload:
+      type: object
+      additionalProperties: false
+      required: [key, content_type, size]
+      properties:
+        key: { type: string }
+        content_type: { type: string }
+        size: { type: integer, format: int64, minimum: 1, description: 'The exact size in bytes' }
+        only_if_new: { type: boolean, default: false, description: 'Refuse to complete if there is a file under the key by then' }
+        expires_in: { type: integer, minimum: 1, maximum: 3600, default: 900, description: 'Seconds the signed request works for' }
+    StartedUpload:
+      type: object
+      additionalProperties: false
+      required: [request, ticket, expires_at]
+      properties:
+        request: { $ref: '#/components/schemas/SignedRequest' }
+        ticket: { type: string, description: 'Send it back to complete the upload. It works for six hours after `expires_at`.' }
+        expires_at: { type: string, format: date-time, description: 'When the signed request stops working' }
+    SignedRequest:
+      type: object
+      additionalProperties: false
+      required: [method, url]
+      description: |
+        Make this request exactly as given. Without `file_field` the file is the whole body. With it, send
+        a multipart form: `fields` first, then the file under the name in `file_field`.
+      properties:
+        method: { type: string, enum: [PUT, POST] }
+        url: { type: string }
+        headers: { type: object, additionalProperties: { type: string } }
+        fields: { type: object, additionalProperties: { type: string } }
+        file_field: { type: string }
+    CompleteUpload:
+      type: object
+      additionalProperties: false
+      required: [ticket]
+      properties: { ticket: { type: string } }
+    CreateLink:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { type: string }
+        expires_in: { type: integer, minimum: 1, maximum: 604800, default: 900, description: 'Seconds the link works for' }
+    Link:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: { type: string }
+        expires_at: { type: string, format: date-time, description: 'Absent when the link does not expire' }
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [title, status, code, detail, request_id]
+      properties:
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string }
+        detail: { type: string }
+        request_id: { type: string }

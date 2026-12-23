@@ -1,0 +1,18 @@
+# The floors `make cover` holds the code to: ADR-0012 says why these. Counted
+# over every suite together: unit, integration, and the built program at work.
+profile: coverage/cover.out
+
+threshold:
+  package: 95
+  total: 95
+
+override:
+  - path: ^internal/domain$
+    threshold: 100
+  - path: ^internal/app$
+    threshold: 100
+
+exclude:
+  paths:
+    - ^test/ # the suites themselves
+    - ^internal/testkit/ # the fakes they share

@@ -1,0 +1,77 @@
+version: 2
+project_name: storelet
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  - main: ./cmd/storelet
+    binary: storelet
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    tags: [disable_grpc_modules]
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.CommitDate}}
+    # Anybody who builds the same tag gets the same bytes.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    files: [LICENSE, README.md, CHANGELOG.md, examples/*]
+
+checksum:
+  name_template: checksums.txt
+
+dockers_v2:
+  - images: [ghcr.io/ibiliaze/storelet]
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms: [linux/amd64, linux/arm64]
+    labels: &about
+      org.opencontainers.image.title: storelet
+      org.opencontainers.image.description: One address for every app's files, whichever provider holds them
+      org.opencontainers.image.source: https://github.com/IbiliAze/storelet
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+    annotations: *about
+
+docker_digest:
+  name_template: digests.txt
+
+# The tap needs a token with write access to IbiliAze/homebrew-tap: the one
+# that Actions gives a workflow cannot push to another repository.
+homebrew_casks:
+  - name: storelet
+    repository:
+      owner: IbiliAze
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: https://github.com/IbiliAze/storelet
+    description: One address for every app's files, whichever provider holds them
+    skip_upload: auto # a pre-release stays out of the tap
+    generate_completions_from_executable:
+      args: [completion]
+      shell_parameter_format: arg
+      shells: [bash, zsh, fish]
+    # The program is not notarised, and without this macOS will not open it.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/storelet"]
+          end
+
+release:
+  github: {owner: IbiliAze, name: storelet}
+  prerelease: auto
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:", "^ci:"]

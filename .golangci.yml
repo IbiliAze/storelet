@@ -1,0 +1,52 @@
+version: "2"
+
+run:
+  build-tags: [disable_grpc_modules]
+
+# Show everything. By default, repeats of a finding are left out.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    errcheck:
+      # Writes to the command's own stdout and stderr: nothing useful can be
+      # done when they fail.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    nolintlint:
+      # An exception says which linter it is for, and why.
+      require-specific: true
+      require-explanation: true
+  exclusions:
+    rules:
+      # Tests run programs, write files anywhere under their own folder and
+      # call addresses they made themselves.
+      - path: (_test\.go|^test/|^internal/testkit/)
+        linters: [gosec, noctx, bodyclose, unparam]
+      # The local backend makes the names of its files itself, from hashes.
+      - path: ^internal/adapters/driven/local/
+        linters: [gosec]
+        text: G304
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes: [github.com/IbiliAze/storelet]

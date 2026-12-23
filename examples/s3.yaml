@@ -1,0 +1,41 @@
+# Files in Amazon S3, or in any server that speaks its API.
+#
+#   STORELET_SIGNING_KEYS                        32 characters or more
+#   STORELET_BACKENDS__MAIN__SECRET_ACCESS_KEY   the secret half of the key
+listen: ':8080'
+public_url: https://media.example.com
+
+backends:
+  main:
+    kind: s3
+    bucket: example-media
+    region: eu-west-1
+    # Leave out both halves of the key to use the machine's own role.
+    access_key_id: AKIAEXAMPLE
+    # For a server that is not Amazon's:
+    # endpoint: http://seaweedfs:8333
+    # public_endpoint: https://files.example.com   # where browsers reach it
+    # path_style: true
+
+buckets:
+  receipts:
+    backend: main
+    max_bytes: 10MiB
+    allowed_types: [application/pdf, image/jpeg, image/png]
+  # Reads are answered with a short-lived link to S3, so that big files do not
+  # pass through storelet. The address that apps save stays storelet's.
+  videos:
+    backend: main
+    delivery: redirect
+    max_bytes: 5GiB
+    allowed_types: [video/mp4, video/webm]
+
+clients:
+  - name: billing
+    key_hashes: ['sha256:0000000000000000000000000000000000000000000000000000000000000000']
+    allow:
+      - { bucket: receipts, prefix: invoices/, actions: [read, write] }
+  - name: studio
+    key_hashes: ['sha256:0000000000000000000000000000000000000000000000000000000000000001']
+    allow:
+      - { bucket: videos, actions: [read, write, delete, list] }

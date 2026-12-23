@@ -1,0 +1,40 @@
+# Files in Cloudinary: new ones, and a folder of pictures that is already there.
+#
+#   STORELET_SIGNING_KEYS                      32 characters or more
+#   STORELET_BACKENDS__MAIN__API_SECRET        the secret half of the API key
+#   STORELET_BACKENDS__PICTURES__API_SECRET    the same one
+listen: ':8080'
+public_url: https://media.example.com
+
+backends:
+  # Any file, kept as it is, that nobody can fetch without a signature.
+  main:
+    kind: cloudinary
+    cloud_name: example
+    api_key: '123456789012345'
+  # Pictures that were uploaded as pictures, and are public.
+  pictures:
+    kind: cloudinary
+    cloud_name: example
+    api_key: '123456789012345'
+    resource_type: image
+    type: upload
+
+buckets:
+  documents:
+    backend: main
+    max_bytes: 10MB # a free account takes no larger one
+    allowed_types: [application/pdf]
+  avatars:
+    backend: pictures
+    path: Old Avatars # the folder's name in Cloudinary
+    visibility: public
+    max_bytes: 5MiB
+    allowed_types: [image/png, image/jpeg, image/webp]
+
+clients:
+  - name: web
+    key_hashes: ['sha256:0000000000000000000000000000000000000000000000000000000000000000']
+    allow:
+      - { bucket: documents, actions: [read, write] }
+      - { bucket: avatars, actions: [write, delete] }

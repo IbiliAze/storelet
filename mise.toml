@@ -1,0 +1,4 @@
+# The one place the Go version is pinned for people; go.mod's toolchain line
+# pins the same version for CI and release builds. Change both together.
+[tools]
+go = "1.27.5"

@@ -1,0 +1,11 @@
+/bin/
+/dist/
+/coverage/
+/.storelet/
+*.test
+*.out
+.env
+.env.*
+!.env.example
+storelet.yaml
+.DS_Store

@@ -1,0 +1,33 @@
+# Files on this machine's own disk. Good for trying storelet out, and for one
+# server with a disk that is backed up.
+#
+#   export STORELET_SIGNING_KEYS="$(openssl rand -base64 48)"
+#   storelet serve --config examples/local.yaml
+listen: 127.0.0.1:8080 # this machine only. In a container, or for others to use: ':8080'
+public_url: http://localhost:8080
+
+backends:
+  disk: { kind: local, root: .storelet/data }
+
+buckets:
+  # Needs a key to read.
+  receipts:
+    backend: disk
+    max_bytes: 10MiB
+    allowed_types: [application/pdf, image/jpeg, image/png]
+  # Anybody can read, at the address your app saves.
+  avatars:
+    backend: disk
+    visibility: public
+    max_bytes: 5MiB
+    allowed_types: [image/png, image/jpeg, image/webp]
+    cache_control: public, max-age=300
+
+clients:
+  - name: example
+    # `storelet keys new` makes a key, and the hash that goes here. This one
+    # belongs to no key, so nobody can sign in until you change it.
+    key_hashes: ['sha256:0000000000000000000000000000000000000000000000000000000000000000']
+    allow:
+      - { bucket: receipts, actions: [read, write, delete, list] }
+      - { bucket: avatars, actions: [read, write, delete, list] }

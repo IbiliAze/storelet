@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      # Each provider's SDK is many modules that only make sense together.
+      aws: {patterns: ['github.com/aws/*']}
+      azure: {patterns: ['github.com/Azure/*']}
+      google: {patterns: ['cloud.google.com/*', 'google.golang.org/*']}
+      opentelemetry: {patterns: ['go.opentelemetry.io/*']}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ['*']}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: {interval: weekly}

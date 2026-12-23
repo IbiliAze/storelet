@@ -1,0 +1,35 @@
+# The storage servers that the integration tests run against, on this machine
+# only. `make servers` starts them and waits until they answer. Cloudinary has
+# no such server: its adapter is tested against a fake in its own package.
+name: storelet-dev
+
+services:
+  # S3's API. R2 runs against it too, set up the way R2 is.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    environment:
+      AWS_ACCESS_KEY_ID: storelet
+      AWS_SECRET_ACCESS_KEY: storelet-secret
+    ports: ['127.0.0.1:8333:8333']
+    healthcheck:
+      test: [CMD, curl, -s, -o, /dev/null, 'http://127.0.0.1:8333']
+      interval: 1s
+      retries: 60
+
+  gcs:
+    image: fsouza/fake-gcs-server:1.56.1
+    command: [-scheme, http, -public-host, '127.0.0.1:4443', -backend, memory]
+    ports: ['127.0.0.1:4443:4443']
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:4443/storage/v1/b?project=test']
+      interval: 1s
+      retries: 60
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+    command: [azurite-blob, --blobHost, 0.0.0.0, --location, /data, --skipApiVersionCheck, --silent]
+    ports: ['127.0.0.1:10000:10000']
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, '10000']
+      interval: 1s
+      retries: 60
